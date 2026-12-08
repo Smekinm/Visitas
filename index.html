@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1a73e8">
+<title>Visitas</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Arial, sans-serif; background: #f2f4f7; color: #222; }
+  header { background: #1a73e8; color: #fff; padding: 12px 16px; font-size: 18px; position: sticky; top: 0; z-index: 5; }
+  nav { display: flex; background: #fff; border-bottom: 1px solid #ddd; position: sticky; top: 46px; z-index: 4; }
+  nav button { flex: 1; padding: 12px 4px; border: 0; background: none; font-size: 14px; border-bottom: 3px solid transparent; }
+  nav button.ativo { border-bottom-color: #1a73e8; color: #1a73e8; font-weight: bold; }
+  main { padding: 12px; max-width: 700px; margin: 0 auto; }
+  .card { background: #fff; border-radius: 10px; padding: 12px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  input, select, textarea { width: 100%; padding: 10px; margin: 4px 0 10px; border: 1px solid #ccc; border-radius: 8px; font-size: 16px; }
+  label { font-size: 13px; color: #555; }
+  .btn { background: #1a73e8; color: #fff; border: 0; padding: 12px 16px; border-radius: 8px; font-size: 15px; margin: 4px 4px 4px 0; }
+  .btn.sec { background: #e8eaed; color: #222; }
+  .btn.ok { background: #188038; }
+  .btn.perigo { background: #d93025; }
+  .tag { display: inline-block; padding: 3px 8px; border-radius: 12px; font-size: 12px; color: #fff; }
+  .st-asolicitar { background: #f9ab00; }
+  .st-solicitada { background: #1a73e8; }
+  .st-aprovada { background: #188038; }
+  .st-negada { background: #d93025; }
+  .pequeno { font-size: 13px; color: #666; }
+  .oculto { display: none; }
+</style>
+</head>
+<body>
+<header>Visitas - Profarma</header>
+<nav>
+  <button id="nav-clientes" class="ativo" onclick="ir('clientes')">Clientes</button>
+  <button id="nav-hoje" onclick="ir('hoje')">Hoje</button>
+  <button id="nav-pendencias" onclick="ir('pendencias')">Pendências</button>
+  <button id="nav-config" onclick="ir('config')">Config</button>
+</nav>
+<main>
+  <section id="tela-clientes">
+    <input id="busca" placeholder="Buscar por nome, CNPJ ou código" oninput="listarClientes()">
+    <div id="lista-clientes"></div>
+  </section>
+  <section id="tela-cliente" class="oculto"></section>
+  <section id="tela-hoje" class="oculto"></section>
+  <section id="tela-pendencias" class="oculto"></section>
+  <section id="tela-config" class="oculto">
+    <div class="card">
+      <b>Importar planilha de clientes</b>
+      <p class="pequeno">Aceita Excel (.xlsx) ou CSV. Depois de escolher o arquivo, indique qual coluna é cada campo.</p>
+      <input type="file" id="arquivo" accept=".xlsx,.xls,.csv" onchange="lerPlanilha(event)">
+      <div id="mapeamento"></div>
+    </div>
+    <div class="card">
+      <b>Lembrete diário</b>
+      <label>Horário para lançar as ocorrências do dia</label>
+      <input type="time" id="hora-lembrete" value="17:50" onchange="salvarConfig()">
+      <button class="btn sec" onclick="pedirNotificacao()">Ativar notificações</button>
+    </div>
+    <div class="card">
+      <b>Backup</b>
+      <button class="btn sec" onclick="exportar()">Exportar dados</button>
+      <input type="file" accept=".json" onchange="importarBackup(event)">
+    </div>
+  </section>
+</main>
+<script>
+const CAMPOS = {
+  cnpj: 'CNPJ', razao: 'Razão social', codigo: 'Código do cliente', endereco: 'Endereço',
+  prazo: 'Prazo cadastrado', rede: 'Rede associada', potencial: 'Potencial de compra (média mensal)'
+};
+let db = JSON.parse(localStorage.getItem('visitasDB') || '{"clientes":[],"ocorrencias":[],"config":{"hora":"17:50"}}');
+let planilha = [];
+
+function salvar() { localStorage.setItem('visitasDB', JSON.stringify(db)); }
+function id() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function hojeISO() { return new Date().toISOString().slice(0, 10); }
+function esc(t) { return String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function moeda(v) { const n = Number(v); return isNaN(n) ? esc(v) : n.toLocaleString('pt-BR', {style:'currency', currency:'BRL'}); }
+function data(iso) { return iso ? new Date(iso).toLocaleDateString('pt-BR') : ''; }
+
+function ir(tela) {
+  ['clientes','cliente','hoje','pendencias','config'].forEach(t => document.getElementById('tela-' + t).classList.add('oculto'));
+  document.getElementById('tela-' + tela).classList.remove('oculto');
+  document.querySelectorAll('nav button').forEach(b => b.classList.remove('ativo'));
+  const nb = document.getElementById('nav-' + tela); if (nb) nb.classList.add('ativo');
+  if (tela === 'clientes') listarClientes();
+  if (tela === 'hoje') telaHoje();
+  if (tela === 'pendencias') telaPendencias();
+}
+
+// ---------- Importação da planilha ----------
+function lerPlanilha(ev) {
+  const f = ev.target.files[0]; if (!f) return;
+  const leitor = new FileReader();
+  leitor.onload = e => {
+    const wb = XLSX.read(e.target.result, {type: 'array'});
+    planilha = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {defval: ''});
+    if (!planilha.length) { alert('Planilha vazia.'); return; }
+    mostrarMapeamento(Object.keys(planilha[0]));
+  };
+  leitor.readAsArrayBuffer(f);
+}
+
+function mostrarMapeamento(colunas) {
+  let h = '<p class="pequeno">' + planilha.length + ' linhas encontradas. Escolha a coluna de cada campo:</p>';
+  for (const k in CAMPOS) {
+    const palpite = colunas.find(c => c.toLowerCase().includes(k === 'razao' ? 'raz' : k === 'codigo' ? 'cód' : k === 'endereco' ? 'ender' : k)) || '';
+    h += '<label>' + CAMPOS[k] + '</label><select id="map-' + k + '"><option value="">(não importar)</option>' +
+      colunas.map(c => '<option' + (c === palpite ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select>';
+  }
+  h += '<button class="btn ok" onclick="importar()">Importar clientes</button>';
+  document.getElementById('mapeamento').innerHTML = h;
+}
+
+function importar() {
+  const m = {}; for (const k in CAMPOS) m[k] = document.getElementById('map-' + k).value;
+  let novos = 0, atualizados = 0;
+  planilha.forEach(linha => {
+    const c = {}; for (const k in CAMPOS) c[k] = m[k] ? String(linha[m[k]]).trim() : '';
+    if (!c.cnpj && !c.codigo) return;
+    const existente = db.clientes.find(x => (c.cnpj && x.cnpj === c.cnpj) || (c.codigo && x.codigo === c.codigo));
+    if (existente) { for (const k in c) if (m[k]) existente[k] = c[k]; atualizados++; }
+    else { c.id = id(); db.clientes.push(c); novos++; }
+  });
+  salvar();
+  document.getElementById('mapeamento').innerHTML = '';
+  alert(novos + ' clientes novos e ' + atualizados + ' atualizados.');
+  ir('clientes');
+}
+
+// ---------- Clientes ----------
+function listarClientes() {
+  const q = document.getElementById('busca').value.toLowerCase();
+  const lista = db.clientes.filter(c => !q || [c.razao, c.cnpj, c.codigo, c.rede].join(' ').toLowerCase().includes(q)).slice(0, 50);
+  document.getElementById('lista-clientes').innerHTML = lista.length ? lista.map(c =>
+    '<div class="card" onclick="abrirCliente(\'' + c.id + '\')"><b>' + esc(c.razao) + '</b><br><span class="pequeno">Cód. ' + esc(c.codigo) + ' · ' + esc(c.cnpj) + '</span></div>'
+  ).join('') : '<p class="pequeno">Nenhum cliente. Importe a planilha na aba Config.</p>';
+}
+
+function abrirCliente(cid) {
+  const c = db.clientes.find(x => x.id === cid);
+  const oc = db.ocorrencias.filter(o => o.cliente === cid).sort((a, b) => b.criada.localeCompare(a.criada));
+  let h = '<button class="btn sec" onclick="ir(\'clientes\')">← Voltar</button><div class="card"><b>' + esc(c.razao) + '</b><br>' +
+    '<span class="pequeno">CNPJ: ' + esc(c.cnpj) + '<br>Código: ' + esc(c.codigo) + '<br>Endereço: ' + esc(c.endereco) +
+    '<br>Prazo cadastrado: ' + esc(c.prazo) + '<br>Rede: ' + esc(c.rede) + '<br>Potencial de compra: ' + moeda(c.potencial) + '</span></div>' +
+    '<div class="card"><b>Nova ocorrência</b><label>Tipo</label><select id="o-tipo"><option>Pedido de prazo</option><option>Devolução</option><option>Outro</option></select>' +
+    '<label>Prazo desejado ou produto</label><input id="o-detalhe"><label>Observação</label><textarea id="o-obs" rows="2"></textarea>' +
+    '<button class="btn" onclick="novaOcorrencia(\'' + cid + '\')">Salvar ocorrência</button></div><b>Histórico</b>' +
+    (oc.map(cardOcorrencia).join('') || '<p class="pequeno">Sem ocorrências ainda.</p>');
+  document.getElementById('tela-cliente').innerHTML = h;
+  ir('cliente');
+}
+
+// ---------- Ocorrências ----------
+function novaOcorrencia(cid) {
+  db.ocorrencias.push({id: id(), cliente: cid, tipo: document.getElementById('o-tipo').value, detalhe: document.getElementById('o-detalhe').value,
+    obs: document.getElementById('o-obs').value, status: 'asolicitar', protocolo: '', criada: new Date().toISOString(), solicitada: '', lembrete: ''});
+  salvar(); abrirCliente(cid);
+}
+
+function nomeStatus(s) { return {asolicitar: 'A solicitar', solicitada: 'Solicitada', aprovada: 'Aprovada', negada: 'Negada'}[s]; }
+
+function cardOcorrencia(o) {
+  const c = db.clientes.find(x => x.id === o.cliente) || {};
+  let acoes = '';
+  if (o.status === 'asolicitar') acoes = '<button class="btn" onclick="marcarSolicitada(\'' + o.id + '\')">Abri o chamado</button>';
+  if (o.status === 'solicitada') acoes = '<button class="btn ok" onclick="resolver(\'' + o.id + '\',\'aprovada\')">Aprovada</button><button class="btn perigo" onclick="resolver(\'' + o.id + '\',\'negada\')">Negada</button>';
+  return '<div class="card"><span class="tag st-' + o.status + '">' + nomeStatus(o.status) + '</span> <b>' + esc(o.tipo) + '</b><br>' +
+    '<span class="pequeno">' + esc(c.razao) + ' · ' + data(o.criada) + '<br>' + esc(o.detalhe) + ' ' + esc(o.obs) +
+    (o.protocolo ? '<br>Protocolo: <b>' + esc(o.protocolo) + '</b>' : '') + (o.lembrete ? '<br>Conferir em: ' + data(o.lembrete) : '') + '</span><br>' + acoes + '</div>';
+}
+
+function marcarSolicitada(oid) {
+  const p = prompt('Número do protocolo do chamado:'); if (p === null) return;
+  const o = db.ocorrencias.find(x => x.id === oid);
+  o.protocolo = p; o.status = 'solicitada'; o.solicitada = new Date().toISOString();
+  const l = new Date(); l.setDate(l.getDate() + 2); o.lembrete = l.toISOString();
+  salvar(); telaPendencias();
+}
+
+function resolver(oid, status) {
+  db.ocorrencias.find(x => x.id === oid).status = status;
+  salvar(); telaPendencias();
+}
+
+// ---------- Telas Hoje e Pendências ----------
+function telaHoje() {
+  const lista = db.ocorrencias.filter(o => o.status === 'asolicitar');
+  document.getElementById('tela-hoje').innerHTML = '<p class="pequeno">Ocorrências ainda sem chamado aberto. Abra os chamados e registre o protocolo.</p>' +
+    (lista.map(cardOcorrencia).join('') || '<p>Nada pendente de lançamento. 👍</p>');
+}
+
+function telaPendencias() {
+  const abertas = db.ocorrencias.filter(o => o.status === 'solicitada').sort((a, b) => a.lembrete.localeCompare(b.lembrete));
+  document.getElementById('tela-pendencias').innerHTML = '<p class="pequeno">Chamados aguardando retorno da Profarma.</p>' +
+    (abertas.map(o => (o.lembrete <= new Date().toISOString() ? '<div class="pequeno" style="color:#d93025">⏰ Hora de conferir este chamado</div>' : '') + cardOcorrencia(o)).join('') || '<p>Nenhum chamado em aberto.</p>');
+}
+
+// ---------- Lembretes ----------
+function pedirNotificacao() {
+  if (!('Notification' in window)) { alert('Este navegador não suporta notificações.'); return; }
+  Notification.requestPermission().then(r => alert(r === 'granted' ? 'Notificações ativadas.' : 'Notificações bloqueadas.'));
+}
+
+function avisar(titulo, texto) {
+  if ('Notification' in window && Notification.permission === 'granted') {
+    navigator.serviceWorker.getRegistration().then(reg => reg ? reg.showNotification(titulo, {body: texto}) : new Notification(titulo, {body: texto}));
+  }
+}
+
+function verificarLembretes() {
+  const agora = new Date();
+  const hhmm = agora.toTimeString().slice(0, 5);
+  if (hhmm >= db.config.hora && db.config.ultimoDiario !== hojeISO() && db.ocorrencias.some(o => o.status === 'asolicitar')) {
+    avisar('Fim do dia', 'Lance as ocorrências das visitas de hoje.');
+    db.config.ultimoDiario = hojeISO(); salvar();
+  }
+  db.ocorrencias.filter(o => o.status === 'solicitada' && o.lembrete && o.lembrete <= agora.toISOString() && o.avisadoEm !== hojeISO()).forEach(o => {
+    const c = db.clientes.find(x => x.id === o.cliente) || {};
+    avisar('Conferir chamado', c.razao + ' - protocolo ' + o.protocolo + ': já foi aprovado?');
+    o.avisadoEm = hojeISO(); salvar();
+  });
+}
+
+function salvarConfig() { db.config.hora = document.getElementById('hora-lembrete').value; delete db.config.ultimoDiario; salvar(); }
+
+// ---------- Backup ----------
+function exportar() {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(db)], {type: 'application/json'}));
+  a.download = 'backup-visitas-' + hojeISO() + '.json'; a.click();
+}
+
+function importarBackup(ev) {
+  const f = ev.target.files[0]; if (!f) return;
+  const l = new FileReader();
+  l.onload = e => { db = JSON.parse(e.target.result); salvar(); alert('Backup restaurado.'); ir('clientes'); };
+  l.readAsText(f);
+}
+
+// ---------- Início ----------
+document.getElementById('hora-lembrete').value = db.config.hora;
+listarClientes();
+verificarLembretes();
+setInterval(verificarLembretes, 60000);
+</script>
+</body>
+</html>
