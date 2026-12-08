@@ -3,27 +3,27 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#1a73e8">
+<meta name="theme-color" content="#2f7f6f">
 <title>Visitas</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: Arial, sans-serif; background: #f2f4f7; color: #222; }
-  header { background: #1a73e8; color: #fff; padding: 12px 16px; font-size: 18px; position: sticky; top: 0; z-index: 5; }
+  body { margin: 0; font-family: Arial, sans-serif; background: #eef1f6; color: #222; }
+  header { background: #fff; color: #2f7f6f; font-weight: bold; padding: 12px 16px; font-size: 20px; position: sticky; top: 0; z-index: 5; border-bottom: 1px solid #dde3ea; }
   nav { display: flex; background: #fff; border-bottom: 1px solid #ddd; position: sticky; top: 46px; z-index: 4; }
   nav button { flex: 1; padding: 12px 4px; border: 0; background: none; font-size: 14px; border-bottom: 3px solid transparent; }
-  nav button.ativo { border-bottom-color: #1a73e8; color: #1a73e8; font-weight: bold; }
+  nav button.ativo { border-bottom-color: #2f7f6f; color: #2f7f6f; font-weight: bold; }
   main { padding: 12px; max-width: 700px; margin: 0 auto; }
   .card { background: #fff; border-radius: 10px; padding: 12px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
   input, select, textarea { width: 100%; padding: 10px; margin: 4px 0 10px; border: 1px solid #ccc; border-radius: 8px; font-size: 16px; }
   label { font-size: 13px; color: #555; }
-  .btn { background: #1a73e8; color: #fff; border: 0; padding: 12px 16px; border-radius: 8px; font-size: 15px; margin: 4px 4px 4px 0; }
-  .btn.sec { background: #e8eaed; color: #222; }
-  .btn.ok { background: #188038; }
+  .btn { background: #2f7f6f; color: #fff; border: 0; padding: 12px 20px; border-radius: 20px; font-size: 15px; font-weight: bold; margin: 4px 4px 4px 0; }
+  .btn.sec { background: #fff; color: #2f7f6f; border: 1px solid #2f7f6f; }
+  .btn.ok { background: #1f4d43; }
   .btn.perigo { background: #d93025; }
   .tag { display: inline-block; padding: 3px 8px; border-radius: 12px; font-size: 12px; color: #fff; }
   .st-asolicitar { background: #f9ab00; }
-  .st-solicitada { background: #1a73e8; }
+  .st-solicitada { background: #2f7f6f; }
   .st-aprovada { background: #188038; }
   .st-negada { background: #d93025; }
   .pequeno { font-size: 13px; color: #666; }
